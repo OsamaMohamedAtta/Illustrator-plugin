@@ -2,6 +2,7 @@
 (function () {
   'use strict';
   var G = window.NestGeometry, V = window.NestVerify;
+  var VERSION = '0.1.1';
   var cep = window.__adobe_cep__ || null;
   var UNIT = { mm: 1, cm: 10, 'in': 25.4 };
   var PRESETS = {
@@ -19,7 +20,7 @@
     mode: 'outline', direction: 'vertical', corner: 'tl', rotation: 2,
     combine: true, includeStroke: false, useHoles: true, trim: true, time: 20, output: 'artboard', labels: false
   };
-  var raw = null, pieces = [], result = null, workers = [], timer = null, page = 0, running = false;
+  var raw = null, pieces = [], result = null, workers = [], runId = 0, timer = null, page = 0, running = false;
 
   function $(id) { return document.getElementById(id); }
   function each(sel, fn) { Array.prototype.forEach.call(document.querySelectorAll(sel), fn); }
@@ -31,6 +32,45 @@
     Object.keys(S).forEach(function (k) { if (typeof saved[k] === typeof S[k]) S[k] = saved[k]; });
   } catch (e) { /* first run */ }
   function save() { try { localStorage.setItem('fabricnest', JSON.stringify(S)); } catch (e) { /* private mode */ } }
+
+  /*
+   * Safety net: if Illustrator restarts the panel, the pieces and the best layout come back.
+   * `step` records what was going on, so a restart can be explained.
+   */
+  var KEEP_MS = 10 * 60 * 1000;
+  function remember(step) {
+    if (!cep) return;
+    try {
+      localStorage.setItem('fabricnest-session', JSON.stringify({
+        time: Date.now(), step: step, raw: raw,
+        qty: pieces.map(function (p) { return p.qty; }), fixed: pieces.map(function (p) { return p.fixed; }),
+        result: result ? { data: result.data, spacing: result.run.job.spacing, margin: result.run.job.margin } : null
+      }));
+    } catch (e) {
+      // Too large to keep: better nothing than something out of date.
+      try { localStorage.removeItem('fabricnest-session'); } catch (e2) { /* no storage */ }
+    }
+  }
+  function restore() {
+    var d;
+    try { d = JSON.parse(localStorage.getItem('fabricnest-session')); } catch (e) { return; }
+    if (!d || !d.raw || Date.now() - d.time > KEEP_MS) return;
+    raw = d.raw;
+    rebuildPieces();
+    if (pieces.length !== d.qty.length) return;
+    pieces.forEach(function (p, i) { p.qty = d.qty[i]; p.fixed = d.fixed[i]; });
+    renderPieces();
+    if (!d.result) return;
+    result = {
+      data: d.result.data,
+      run: { job: { pieces: pieces, spacing: d.result.spacing, margin: d.result.margin }, items: pieces.map(function (p) { return p.items; }), raw: raw }
+    };
+    result.check = V.verify(pieces, result.data, d.result.spacing, d.result.margin);
+    showResult();
+    say(d.step === 'idle' ? 'Your last layout was restored.' :
+      'The panel restarted during “' + d.step + '”. Your best layout was restored: you can place it now.', d.step !== 'idle');
+    remember('idle');
+  }
 
   function fmt(mm, digits) {
     var d = digits === undefined ? { mm: 2, cm: 3, 'in': 4 }[S.units] : digits;
@@ -103,6 +143,7 @@
     result = null;
     rebuildPieces();
     showResult();
+    remember('idle');
   }
 
   function rebuildPieces() {
@@ -170,32 +211,34 @@
     page = 0;
     showResult();
     running = true;
+    say('Optimizing…');
     var run = { job: job, trim: S.trim || S.roll, items: pieces.map(function (p) { return p.items; }), raw: raw };
-    var bestCost = Infinity, tries = [], t0 = Date.now();
-    var url = URL.createObjectURL(new Blob([window.NEST_WORKER_SOURCE], { type: 'text/javascript' }));
-    var count = S.mode === 'rows' ? 1 : Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
+    var bestCost = Infinity, tries = [], t0 = Date.now(), id = ++runId;
+    var pool = getWorkers();
+    var count = S.mode === 'rows' ? 1 : pool.length;
 
-    function onMessage(w, e) {
-      var d = e.data;
-      if (d.type === 'error') { finish(); say(d.message, true); return; }
-      tries[w] = d.tries;
-      if (d.result && d.cost < bestCost - 1e-6) {
-        bestCost = d.cost;
-        result = { data: d.result, run: run };
-        page = Math.min(page, Math.max(0, d.result.sheets.length - 1));
-        showResult();
-      }
-      say('Optimizing… ' + tries.reduce(function (a, b) { return a + (b || 0); }, 0) + ' layouts tried');
-      if (d.done) finish();
-    }
-    for (i = 0; i < count; i++) {
-      var w = new Worker(url);
-      w.onmessage = onMessage.bind(null, i);
-      w.onerror = function (e) { finish(); say('The engine stopped: ' + e.message, true); };
-      w.postMessage({ job: job, seed: i, trim: run.trim });
-      workers.push(w);
-    }
-    setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
+    pool.forEach(function (w, i) {
+      w.onmessage = function (e) {
+        var d = e.data;
+        if (d.run !== id || !running) return;
+        if (d.type === 'error') { finish(); say(d.message, true); return; }
+        tries[i] = d.tries;
+        if (d.result && d.cost < bestCost - 1e-6) {
+          bestCost = d.cost;
+          result = { data: d.result, run: run };
+          page = Math.min(page, Math.max(0, d.result.sheets.length - 1));
+          showResult();
+          remember('arranging');
+        }
+        say('Optimizing… ' + tries.reduce(function (a, b) { return a + (b || 0); }, 0) + ' layouts tried');
+        if (d.done) finish();
+      };
+      w.onerror = function (e) {
+        workers = [];                             // start fresh ones next time
+        if (running) { finish(); say('The engine stopped: ' + e.message, true); }
+      };
+      if (i < count) w.postMessage({ type: 'start', run: id, job: job, seed: i, trim: run.trim });
+    });
     $('start').textContent = 'Stop and keep the best';
     $('bar').hidden = false;
     $('bar').className = S.time ? '' : 'endless';
@@ -208,9 +251,18 @@
     }, 100);
   }
 
+  /* Created once and kept for as long as the panel is open (see worker.js). */
+  function getWorkers() {
+    if (!workers.length) {
+      var url = URL.createObjectURL(new Blob([window.NEST_WORKER_SOURCE], { type: 'text/javascript' }));
+      var n = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1));
+      for (var i = 0; i < n; i++) workers.push(new Worker(url));
+    }
+    return workers;
+  }
+
   function stop() {
-    workers.forEach(function (w) { w.terminate(); });
-    workers = [];
+    if (running) workers.forEach(function (w) { w.postMessage({ type: 'stop' }); });
     clearInterval(timer);
     running = false;
     $('start').textContent = 'Arrange pieces';
@@ -226,7 +278,9 @@
     showResult();
     if (!check.ok) say('This layout failed the spacing check and cannot be placed:\n' + check.problems.slice(0, 3).join('\n'), true);
     else if (un) say(un + ' piece(s) are larger than the fabric and were left out.', true);
-    else say('Done. Spacing and margins checked.');
+    else say(cep ? 'Done. Now click “Place in Illustrator” below.' : 'Done. Spacing and margins checked.');
+    remember('idle');
+    if (cep && check.ok) $('place').scrollIntoView({ block: 'nearest' });
   }
 
   // ------------------------------------------------------------- results
@@ -294,6 +348,7 @@
       return { sheet: p.sheet, x: l.x, y: l.y, size: l.size * 0.6, text: String(p.piece + 1) };
     });
     $('place').disabled = true;
+    remember('placing');
     say('Placing ' + r.placements.length + ' pieces in Illustrator…');
     host('apply', {
       output: S.output, name: 'Nest', labels: labels, sheets: r.sheets, placements: r.placements,
@@ -305,6 +360,7 @@
         renderPieces();
       }
       showResult();
+      remember('idle');
       say(a.ok ? a.placed + ' pieces placed in “' + a.doc + '”.' : a.error, !a.ok);
     });
   }
@@ -389,5 +445,7 @@
       b.addEventListener('click', function () { setItems(window.NestSamples[b.dataset.sample]()); });
     });
   }
+  $('version').textContent = 'Version ' + VERSION;
   render();
+  if (cep) restore();
 })();

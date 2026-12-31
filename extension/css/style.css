@@ -69,3 +69,4 @@ dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
   #stats { grid-template-columns: repeat(4, auto); }
   #stats div { display: block; }
 }
+#version { margin: 8px 14px; }

@@ -60,7 +60,7 @@ function makeApp({ origin = [37, -512], shift = [-310, 95], reversed = false, ca
   app.documents.add = (cs, w, h) => { const d = document('Untitled', w, h); app.documents.push(d); app.activeDocument = d; return d; };
   app.activeDocument = document('art.ai', 800, 600);
   app.documents.push(app.activeDocument);
-  const ctx = vm.createContext({ app, CoordinateSystem: { DOCUMENTCOORDINATESYSTEM: 'DOC' }, Transformation: { DOCUMENTORIGIN: 'DOCORIGIN' }, ElementPlacement: {}, Justification: {}, SaveOptions: {} });
+  const ctx = vm.createContext({ $: { global: {} }, app, CoordinateSystem: { DOCUMENTCOORDINATESYSTEM: 'DOC' }, Transformation: { DOCUMENTORIGIN: 'DOCORIGIN' }, ElementPlacement: {}, Justification: {}, SaveOptions: {} });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../extension/jsx/host.jsx'), 'utf8'), ctx);
   const add = (item, i, onLayer) => {
     const conv = (p) => { const o = new Item('PathItem', onLayer); o.closed = p.c; o.pathPoints = []; for (let k = 0; k < p.p.length; k += 6) { const q = (j) => [p.p[k + j] / K, -p.p[k + j + 1] / K]; o.pathPoints.push({ anchor: q(0), leftDirection: q(2), rightDirection: q(4) }); } return o; };

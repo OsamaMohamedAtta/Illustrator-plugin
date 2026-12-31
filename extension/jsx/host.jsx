@@ -4,7 +4,8 @@
  */
 var FabricNest = (function () {
     var PT_MM = 25.4 / 72;
-    var IDENT = { cache: {}, box: {}, doc: null };   // artwork known since the last read()
+    // Artwork known since the last read(). Kept globally so it survives a panel restart.
+    var G = $.global, IDENT = G.fabricNestIdent || (G.fabricNestIdent = { cache: {}, box: {}, doc: '' });
 
     // ------------------------------------------------------------- JSON output
     function quote(s) {
@@ -124,6 +125,12 @@ var FabricNest = (function () {
         throw new Error('Some of the loaded artwork no longer exists. Select the pieces and click "Load selection" again.');
     }
 
+    /* Illustrator may hand out several wrappers for one object. */
+    function same(a, b) {
+        if (a === b) return true;
+        try { return !!a.uuid && a.uuid === b.uuid; } catch (e) { return false; }
+    }
+
     function selected(doc) {
         var sel = doc.selection, out = [];
         if (!sel || sel.typename === 'TextRange' || sel.length === undefined) return out;
@@ -135,7 +142,7 @@ var FabricNest = (function () {
                 else if (p.selected) { skip = true; break; }
                 p = p.parent;
             }
-            for (var j = out.length - 1; j >= 0 && !skip; j--) if (out[j] === it) skip = true;
+            for (var j = out.length - 1; j >= 0 && !skip; j--) if (same(out[j], it)) skip = true;
             if (!skip) out.push(it);
         }
         return out;
@@ -155,7 +162,7 @@ var FabricNest = (function () {
         if (!sel.length) return fail('Nothing is selected. Select the pieces to arrange, then try again.');
         IDENT.cache = {};
         IDENT.box = {};
-        IDENT.doc = doc;
+        IDENT.doc = doc.name;
         for (var i = 0; i < sel.length; i++) {
             var els = [];
             collect(sel[i], k, els);
@@ -262,7 +269,7 @@ var FabricNest = (function () {
      */
     var apply = guard(function (job) {
         var src = app.activeDocument;
-        if (IDENT.doc && src !== IDENT.doc) return fail('Switch back to the document the pieces were loaded from.');
+        if (IDENT.doc && src.name !== IDENT.doc) return fail('The pieces were loaded from "' + IDENT.doc + '". Switch to that document, or load the selection again.');
         var k = PT_MM * scaleOf(src), i, j, s, r, order = [], made = [], added = [];
         var pieces = [];
         for (i = 0; i < job.ids.length; i++) {

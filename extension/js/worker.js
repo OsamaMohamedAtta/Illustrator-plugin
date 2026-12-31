@@ -1,33 +1,45 @@
-/* Worker loop. Bundled with the engine into worker-bundle.js by tools/build.js. */
+/* Worker loop. Bundled with the engine into worker-bundle.js by tools/build.js.
+   Workers live as long as the panel. They are told to stop, never terminated: killing busy
+   workers can take down Illustrator's embedded browser, which restarts the whole panel.
+   In:  { type: 'start', run, job, seed, trim } | { type: 'stop' }
+   Out: { type: 'progress' | 'error', run, ... } */
 /* global self, NestEngine */
-self.onmessage = function (e) {
+(function () {
   'use strict';
-  var ctx, search, lastPost = 0;
-  try {
-    ctx = NestEngine.prepare(e.data.job);
-    search = NestEngine.createSearch(ctx, e.data.seed);
-  } catch (err) {
-    self.postMessage({ type: 'error', message: err.message });
-    return;
-  }
-  var trim = !!e.data.trim, pending = false;
-  function tick() {
+  var current = null;
+
+  function tick(me) {
+    if (current !== me) return;                 // stopped, or replaced by a newer run
     try {
-      if (search.run(80)) pending = true;
-      var now = Date.now();
-      if (pending || search.done || now - lastPost > 400) {
-        self.postMessage({
-          type: 'progress', tries: search.tries, done: search.done, cost: search.bestCost,
-          result: pending && search.best ? NestEngine.decode(ctx, search.best, trim) : null
-        });
-        pending = false;
-        lastPost = now;
+      if (!me.search) {
+        me.ctx = NestEngine.prepare(me.job);
+        me.search = NestEngine.createSearch(me.ctx, me.seed);
       }
+      var s = me.search;
+      if (s.run(80)) me.pending = true;
+      var now = Date.now();
+      if (me.pending || s.done || now - me.lastPost > 400) {
+        self.postMessage({
+          type: 'progress', run: me.run, tries: s.tries, done: s.done, cost: s.bestCost,
+          result: me.pending && s.best ? NestEngine.decode(me.ctx, s.best, me.trim) : null
+        });
+        me.pending = false;
+        me.lastPost = now;
+      }
+      if (s.done) { current = null; return; }
     } catch (err) {
-      self.postMessage({ type: 'error', message: err.message });
+      current = null;
+      self.postMessage({ type: 'error', run: me.run, message: err.message });
       return;
     }
-    if (!search.done) setTimeout(tick, 0);
+    setTimeout(function () { tick(me); }, 0);
   }
-  tick();
-};
+
+  self.onmessage = function (e) {
+    var d = e.data;
+    current = null;
+    if (d.type !== 'start') return;
+    current = { run: d.run, job: d.job, seed: d.seed, trim: !!d.trim, ctx: null, search: null, pending: false, lastPost: 0 };
+    tick(current);
+  };
+})();

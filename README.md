@@ -21,6 +21,8 @@ The test version is not signed, so the installer turns on Adobe's `PlayerDebugMo
 
 If the panel is missing, restart the computer once. If it stays blank, restart Illustrator.
 
+To update, close Illustrator and run the installer again. The version is shown at the bottom of the panel.
+
 ## Use
 
 1. Select all pieces and click **Load selection**. Overlapping objects (artwork, seam allowance, notches), even on different layers, become one piece. Set quantities, and tick **Never rotate** where needed.
