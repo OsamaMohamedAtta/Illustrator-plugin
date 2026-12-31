@@ -25,7 +25,7 @@ To update, close Illustrator and run the installer again. The version is shown a
 
 ## Use
 
-1. Select all pieces and click **Load selection**. Overlapping objects (artwork, seam allowance, notches), even on different layers, become one piece. Set quantities, and tick **Never rotate** where needed.
+1. Select all pieces and click **Load selection**. Artwork, seam allowance and notches that lie on a piece stay with it, even on different layers. Pieces that overlap each other stay separate. If the list is not right, change **Detect pieces**. Set quantities, and tick **Never rotate** where needed.
 2. Set the fabric: a **Roll** (fixed width, any length) or a **Fixed sheet** (more sheets are added when needed), spacing and edge margin.
 3. Choose the layout and click **Arrange pieces**. The best layout so far is shown live; more time usually saves more fabric.
 4. Click **Place in Illustrator**.
@@ -48,8 +48,8 @@ To update, close Illustrator and run the installer again. The version is shown a
 ## Known limits
 
 - Convert text to outlines (Type > Create Outlines) first. Text, images, symbols and meshes are treated as rectangles. Live effects such as drop shadows are ignored.
-- If objects from different pieces overlap, they are joined; move them apart before loading.
-- A group is always one piece, except when a single group contains the whole selection.
+- Automatic detection keeps overlapping pieces apart best when each piece is grouped. An ungrouped piece lying entirely on a larger one looks like artwork: use **Detect pieces > One per object**, or move it.
+- A group is always one piece, except when a single group contains the whole selection and its contents are clearly apart.
 - A normal Illustrator canvas is about 5.7 m. For longer rolls use a Large Canvas document with the **New artboard** output.
 - If you change or move the artwork after loading it, load it again.
 

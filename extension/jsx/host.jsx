@@ -148,28 +148,37 @@ var FabricNest = (function () {
         return out;
     }
 
-    var read = guard(function (opt) {
+    var read = guard(function () {
         var doc = app.activeDocument, k = PT_MM * scaleOf(doc), sel = selected(doc), out = [];
-        // Everything inside one big group: look at its members. Overlapping ones are joined again later.
-        while (opt && opt.expand && sel.length === 1 && sel[0].typename === 'GroupItem' && !sel[0].clipped && sel[0].pageItems.length) {
-            var inner = [];
-            for (var g = 0; g < sel[0].pageItems.length; g++) {
-                if (!sel[0].pageItems[g].hidden && !sel[0].pageItems[g].locked) inner.push(sel[0].pageItems[g]);
-            }
-            if (!inner.length) break;
-            sel = inner;
-        }
         if (!sel.length) return fail('Nothing is selected. Select the pieces to arrange, then try again.');
         IDENT.cache = {};
         IDENT.box = {};
         IDENT.doc = doc.name;
-        for (var i = 0; i < sel.length; i++) {
+        function write(it, index) {
             var els = [];
-            collect(sel[i], k, els);
-            if (els.length) out.push('{"id":' + quote(idOf(sel[i], i)) + ',"name":' + quote(sel[i].name || '') + ',"elements":[' + els.join(',') + ']}');
+            collect(it, k, els);
+            if (!els.length) return '';
+            return '{"id":' + quote(idOf(it, index)) + ',"name":' + quote(it.name || '') + ',"group":' + (it.typename === 'GroupItem') +
+                ',"elements":[' + els.join(',') + ']}';
+        }
+        var whole = '', t, i;
+        // One group holds everything: send the group and its members, and let the panel decide
+        // whether it is one piece or a container of pieces.
+        while (sel.length === 1 && sel[0].typename === 'GroupItem' && !sel[0].clipped && sel[0].pageItems.length) {
+            var inner = [];
+            for (i = 0; i < sel[0].pageItems.length; i++) {
+                if (!sel[0].pageItems[i].hidden && !sel[0].pageItems[i].locked) inner.push(sel[0].pageItems[i]);
+            }
+            if (!inner.length) break;
+            whole = write(sel[0], 'whole');
+            sel = inner;
+        }
+        for (i = 0; i < sel.length; i++) {
+            t = write(sel[i], i);
+            if (t) out.push(t);
         }
         if (!out.length) return fail('The selection contains no usable outlines.');
-        return '{"ok":true,"doc":' + quote(doc.name) + ',"items":[' + out.join(',') + ']}';
+        return '{"ok":true,"doc":' + quote(doc.name) + (whole ? ',"whole":' + whole : '') + ',"items":[' + out.join(',') + ']}';
     });
 
     var artboard = guard(function () {

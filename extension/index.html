@@ -24,7 +24,11 @@
         </div>
         <div id="pieceList"></div>
       </div>
-      <label class="check"><input type="checkbox" id="combine"> <span>Join overlapping objects into one piece</span></label>
+      <div class="grid">
+        <label for="detect">Detect pieces</label>
+        <select id="detect"><option value="smart">Automatic</option><option value="each">One per object</option><option value="touch">Join overlaps</option></select>
+      </div>
+      <p class="hint" id="detectHint"></p>
       <label class="check"><input type="checkbox" id="includeStroke"> <span>Include stroke width in the outline</span></label>
     </section>
 

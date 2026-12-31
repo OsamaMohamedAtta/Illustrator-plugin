@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var G = window.NestGeometry, V = window.NestVerify;
-  var VERSION = '0.1.1';
+  var VERSION = '0.1.2';
   var cep = window.__adobe_cep__ || null;
   var UNIT = { mm: 1, cm: 10, 'in': 25.4 };
   var PRESETS = {
@@ -18,7 +18,7 @@
   var S = {
     units: 'mm', roll: true, width: 1500, height: 1000, spacing: 5, margin: 10,
     mode: 'outline', direction: 'vertical', corner: 'tl', rotation: 2,
-    combine: true, includeStroke: false, useHoles: true, trim: true, time: 20, output: 'artboard', labels: false
+    detect: 'smart', includeStroke: false, useHoles: true, trim: true, time: 20, output: 'artboard', labels: false
   };
   var raw = null, pieces = [], result = null, workers = [], runId = 0, timer = null, page = 0, running = false;
 
@@ -81,6 +81,11 @@
     return isFinite(v) && v >= 0 ? v * UNIT[S.units] : NaN;
   }
 
+  var DETECT_HINT = {
+    smart: 'Logos, seams and artwork stay with their piece. Pieces that overlap stay separate.',
+    each: 'Every object or group you selected is one piece, even if they overlap.',
+    touch: 'Everything that overlaps becomes one piece. Keep different pieces apart.'
+  };
   var OUTPUT_HINT = {
     artboard: 'Copies the pieces to a new artboard. Your originals stay where they are.',
     document: 'Copies the pieces to a new document. Your originals stay where they are.',
@@ -88,12 +93,13 @@
   };
   function render() {
     $('outputHint').textContent = OUTPUT_HINT[S.output];
+    $('detectHint').textContent = DETECT_HINT[S.detect];
     each('.len', function (el) { el.value = fmt(S[el.id]); el.classList.remove('bad'); });
     each('.unit', function (el) { el.textContent = S.units; });
     each('[data-set]', function (b) { b.setAttribute('aria-pressed', String(String(S[b.dataset.set]) === b.dataset.value)); });
     each('.sheetOnly', function (el) { el.hidden = S.roll; });
-    ['combine', 'includeStroke', 'useHoles', 'trim', 'labels'].forEach(function (k) { $(k).checked = S[k]; });
-    ['units', 'rotation', 'time', 'output'].forEach(function (k) { $(k).value = String(S[k]); });
+    ['includeStroke', 'useHoles', 'trim', 'labels'].forEach(function (k) { $(k).checked = S[k]; });
+    ['units', 'rotation', 'time', 'output', 'detect'].forEach(function (k) { $(k).value = String(S[k]); });
     $('trim').disabled = S.roll;
     if (S.roll) $('trim').checked = true;
     $('modeHint').textContent = MODE_HINT[S.mode];
@@ -130,9 +136,9 @@
 
   function load() {
     say('Reading the selection…');
-    host('read', { expand: S.combine }, function (r) {
+    host('read', undefined, function (r) {
       if (!r.ok) { say(r.error, true); return; }
-      setItems(r.items);
+      setItems(r.whole && !G.isContainer(r.items) ? [r.whole] : r.items);
     });
   }
 
@@ -150,7 +156,7 @@
     if (!raw) return;
     var old = {};
     pieces.forEach(function (p) { old[p.items.join()] = p; });
-    var b = G.buildPieces(raw, { combine: S.combine, includeStroke: S.includeStroke, useHoles: S.useHoles });
+    var b = G.buildPieces(raw, { detect: S.detect, includeStroke: S.includeStroke, useHoles: S.useHoles });
     pieces = b.pieces;
     pieces.forEach(function (p, i) {
       var o = old[p.items.join()];
@@ -382,7 +388,7 @@
       changed();
     });
   });
-  ['combine', 'includeStroke', 'useHoles', 'trim', 'labels'].forEach(function (k) {
+  ['includeStroke', 'useHoles', 'trim', 'labels'].forEach(function (k) {
     $(k).addEventListener('change', function () {
       S[k] = $(k).checked;
       if (k === 'labels') save();
@@ -391,6 +397,7 @@
   });
   $('units').addEventListener('change', function () { S.units = this.value; save(); render(); renderPieces(); showResult(); });
   $('rotation').addEventListener('change', function () { S.rotation = Number(this.value); changed(); });
+  $('detect').addEventListener('change', function () { S.detect = this.value; changed(true); showResult(); });
   $('time').addEventListener('change', function () { S.time = Number(this.value); save(); });
   $('output').addEventListener('change', function () { S.output = this.value; save(); render(); });
   $('preset').addEventListener('change', function () {

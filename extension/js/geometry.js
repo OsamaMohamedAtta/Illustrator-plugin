@@ -163,7 +163,8 @@
     return a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
   }
 
-  function shapesOverlap(a, b) {
+  /* Shared area of two objects, mm2. */
+  function commonArea(a, b) {
     var c = new ClipperLib.Clipper();
     c.AddPaths(a.clip, PT.ptSubject, true);
     c.AddPaths(b.clip, PT.ptClip, true);
@@ -171,21 +172,22 @@
     c.Execute(CT.ctIntersection, sol, FT.pftNonZero, FT.pftNonZero);
     var area = 0;
     sol.forEach(function (p) { area += ClipperLib.Clipper.Area(p); });
-    area = Math.abs(area) / (SCALE * SCALE);
-    // Pieces that merely touch, or overlap by a hair, stay separate.
-    return area > 0.02 * Math.min(a.area, b.area);
+    return Math.abs(area) / (SCALE * SCALE);
   }
 
-  function linesTouchShapes(lines, shapes) {
-    return lines.some(function (l) {
+  /* Share of an open line's length that lies on the shapes (0..1). */
+  function lineCover(lines, shapes) {
+    var n = 0, hit = 0;
+    lines.forEach(function (l) {
       for (var i = 0; i + 1 < l.length; i++) {
         for (var k = 0; k <= 8; k++) {
           var t = k / 8;
-          if (pointInShapes(l[i][0] + (l[i + 1][0] - l[i][0]) * t, l[i][1] + (l[i + 1][1] - l[i][1]) * t, shapes)) return true;
+          n++;
+          if (pointInShapes(l[i][0] + (l[i + 1][0] - l[i][0]) * t, l[i][1] + (l[i + 1][1] - l[i][1]) * t, shapes)) hit++;
         }
       }
-      return false;
     });
+    return n ? hit / n : 0;
   }
 
   /* One Illustrator object -> filled shapes + open lines (notches, grain lines). */
@@ -245,35 +247,69 @@
     return bb;
   }
 
-  /*
-   * Group objects into pieces. With opts.combine, objects that overlap (artwork,
-   * seam allowance, notches... even on different layers) travel together.
-   */
-  function buildPieces(items, opts) {
-    opts = opts || {};
-    var combine = opts.combine !== false;
-    var infos = items.map(function (it) {
+  function readAll(items, opts) {
+    return items.map(function (it) {
       var r = readGroup(it, opts);
+      r.group = !!it.group;
       r.bbox = linesBBox(r.lines, shapesBBox(r.shapes));
       r.clip = shapesToClip(r.shapes);
       r.area = shapesArea(r.shapes);
       return r;
     });
+  }
+
+  /*
+   * How strongly `a` (the smaller object) belongs to `b`: 0 = separate pieces, up to 1.
+   * Artwork, seam allowance and logos lie inside their piece. Two pieces that were merely
+   * pushed over each other only share a part, or are both complete groups.
+   */
+  function belongs(a, b) {
+    if (!b.shapes.length || !boxesOverlap(a.bbox, b.bbox)) return 0;
+    if (!a.shapes.length) return lineCover(a.lines, b.shapes);
+    var inside = commonArea(a, b) / a.area, ratio = a.area / b.area, detail = ratio < 0.1;
+    if (inside < (detail ? 0.5 : 0.85)) return 0;
+    if (a.group && b.group && !detail && ratio < 0.7) return 0;
+    return Math.min(1, inside);
+  }
+
+  /*
+   * Group objects into pieces. opts.detect:
+   *   'smart' (default)  objects lying inside a piece travel with it; overlapping pieces stay apart
+   *   'each'             every selected object or group is a piece
+   *   'touch'            everything that overlaps is one piece
+   * Items are expected in stacking order, topmost first.
+   */
+  function buildPieces(items, opts) {
+    opts = opts || {};
+    var detect = opts.detect || 'smart';
+    var infos = readAll(items, opts);
     var parent = infos.map(function (_, i) { return i; });
     function find(i) { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; }
 
-    if (combine) {
+    if (detect === 'touch') {
       for (var i = 0; i < infos.length; i++) {
         for (var j = i + 1; j < infos.length; j++) {
           var a = infos[i], b = infos[j];
           if (find(i) === find(j) || !boxesOverlap(a.bbox, b.bbox)) continue;
-          var hit = false;
-          if (a.shapes.length && b.shapes.length) hit = shapesOverlap(a, b);
-          if (!hit && a.lines.length && b.shapes.length) hit = linesTouchShapes(a.lines, b.shapes);
-          if (!hit && b.lines.length && a.shapes.length) hit = linesTouchShapes(b.lines, a.shapes);
+          var hit = a.shapes.length && b.shapes.length ? commonArea(a, b) > 0.02 * Math.min(a.area, b.area) :
+            (b.shapes.length && lineCover(a.lines, b.shapes) > 0) || (a.shapes.length && lineCover(b.lines, a.shapes) > 0);
           if (hit) parent[find(j)] = find(i);
         }
       }
+    } else if (detect === 'smart') {
+      // Each object joins at most ONE larger object, so a logo can never bridge two pieces.
+      var bySize = infos.map(function (_, k) { return k; }).sort(function (p, q) { return infos[q].area - infos[p].area || p - q; });
+      bySize.forEach(function (me, pos) {
+        var best = -1, score = 0;
+        for (var k = 0; k < pos; k++) {
+          var other = bySize[k], v = belongs(infos[me], infos[other]);
+          if (!v) continue;
+          // Equal fit: take the object directly underneath, else the nearest one above.
+          v = Math.round(v * 20) + (other > me ? 0.5 : 0) + 0.4 / (1 + Math.abs(other - me));
+          if (v > score) { score = v; best = other; }
+        }
+        if (best >= 0) parent[me] = best;
+      });
     }
     var groups = {}, order = [];
     infos.forEach(function (_, i) {
@@ -308,6 +344,27 @@
     return { pieces: pieces, skipped: skipped };
   }
 
+  /*
+   * The whole selection is one group. Is it a single piece, or a container for several?
+   * It is a container when its members form clusters with clear space between them.
+   */
+  function isContainer(members) {
+    var infos = readAll(members, {}).filter(function (r) { return r.shapes.length; });
+    infos.forEach(function (r) { r.clip = shapesToClip(offsetShapes(r.shapes, 1)); });
+    if (infos.length < 2) return false;
+    var seen = [infos[0]], open = infos.slice(1);
+    for (var i = 0; i < seen.length; i++) {
+      var me = seen[i];
+      open = open.filter(function (o) {
+        var near = [me.bbox[0] - 2, me.bbox[1] - 2, me.bbox[2] + 2, me.bbox[3] + 2];
+        if (!boxesOverlap(near, o.bbox) || commonArea(me, o) <= 0) return true;
+        seen.push(o);
+        return false;
+      });
+    }
+    return open.length > 0;
+  }
+
   /* Identical outlines get identical keys, so copies share all computations. */
   function shapeKey(piece) {
     var bx = piece.bbox[0], by = piece.bbox[1];
@@ -323,7 +380,7 @@
 
   return {
     SCALE: SCALE, FLATTEN_TOL: FLATTEN_TOL,
-    flattenPath: flattenPath, buildPieces: buildPieces, offsetShapes: offsetShapes,
+    flattenPath: flattenPath, buildPieces: buildPieces, isContainer: isContainer, offsetShapes: offsetShapes,
     shapesArea: shapesArea, shapesBBox: shapesBBox, ringArea: ringArea,
     pointInShapes: pointInShapes, shapesToClip: shapesToClip, treeToShapes: treeToShapes,
     unionRings: unionRings

@@ -73,7 +73,7 @@ test('artwork, notches and overlapping layers are joined; touching pieces are no
   const items = [rect(0, 0, 100, 100), rect(5, 5, 90, 90), notch, rect(100, 0, 50, 50)];
   assert.deepStrictEqual(G.buildPieces(items, {}).pieces.map((p) => p.items), [[0, 1, 2], [3]]);
   // Without joining, a lone notch line has no area: it is reported, not nested.
-  const split = G.buildPieces(items, { combine: false });
+  const split = G.buildPieces(items, { detect: 'each' });
   assert.strictEqual(split.pieces.length, 3);
   assert.deepStrictEqual(split.skipped, [2]);
 });
@@ -97,4 +97,36 @@ test('the checker itself detects bad layouts', () => {
   assert.ok(!V.verify(pieces, lay(-39, 0), 2, 0).ok, 'too close');
   assert.ok(V.verify(pieces, lay(-38, 0), 2, 0).ok);
   assert.ok(!V.verify(pieces, lay(60, 0), 0, 0).ok, 'outside');
+});
+
+/* A garment piece as Illustrator delivers it: one group with a panel, a number and a strip. */
+const garment = (x, y, w, h) => ({ group: true, elements: [rect(x + 10, y + 10, 20, 20), rect(x, y, w, h), rect(x + w - 5, y, 25, h)] });
+const lists = (items, detect) => G.buildPieces(items, { detect }).pieces.map((p) => p.items);
+
+test('grouped pieces pushed over each other stay separate', () => {
+  // As in the reported video: shorts, body and two sleeves overlapping in one heap.
+  const heap = [garment(500, 200, 390, 390), garment(560, 260, 390, 390), garment(0, 0, 790, 650), garment(600, 0, 465, 634)];
+  assert.strictEqual(lists(heap).length, 4);
+  assert.strictEqual(lists(heap, 'touch').length, 1);
+  // Even when a small piece lies completely on a large one.
+  assert.strictEqual(lists([garment(200, 200, 300, 300), garment(0, 0, 790, 650)]).length, 2);
+  // Ungrouped outlines that partly overlap.
+  assert.strictEqual(lists([rect(0, 0, 100, 100), rect(60, 60, 100, 100)]).length, 2);
+});
+
+test('a logo goes with the piece under it and never bridges two pieces', () => {
+  const logo = rect(110, 110, 20, 20);
+  assert.deepStrictEqual(lists([rect(0, 0, 200, 200), logo, rect(100, 100, 210, 210)]), [[0], [1, 2]]);
+  assert.deepStrictEqual(lists([logo, rect(0, 0, 200, 200), rect(100, 100, 210, 210)]), [[0, 1], [2]]);
+});
+
+test('layers of one piece are joined when grouped per layer', () => {
+  const g = (r) => ({ group: true, elements: [r] });
+  assert.strictEqual(lists([g(rect(48, 48, 10, 10)), g(rect(5, 5, 190, 190)), g(rect(0, 0, 200, 200))]).length, 1);
+});
+
+test('one selected group: a piece, or a container of pieces', () => {
+  const strip = [rect(0, 0, 100, 100), rect(100, 0, 20, 100), rect(10, 10, 5, 5)];
+  assert.strictEqual(G.isContainer(strip), false);
+  assert.strictEqual(G.isContainer(strip.concat(rect(200, 0, 50, 50))), true);
 });

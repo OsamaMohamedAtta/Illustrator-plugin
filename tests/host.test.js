@@ -78,7 +78,7 @@ function scenario(output, sheet, opt) {
   src.layers.add().name = 'notch';
   const originals = S.garment().map((it, i) => sim.add(it, i, it.name.includes('notch') ? src.layers[0] : src.layers[1]));
   src.selection = originals;
-  const read = sim.call('read', { expand: true });
+  const read = sim.call('read');
   assert.ok(read.ok, read.error);
   const { pieces } = G.buildPieces(read.items, {});
   assert.strictEqual(pieces.length, 20);
@@ -157,4 +157,16 @@ test('artwork moved after loading is refused; empty selection is explained', () 
   const id = sim.call('read').items[0].id;
   it.translate(5, 0);
   assert.match(sim.call('apply', { output: 'artboard', sheets: [], placements: [], ids: [[id]] }).error, /moved or changed/);
+});
+
+test('one group around everything is offered both as a whole and as members', () => {
+  const sim = makeApp(), d = sim.app.activeDocument, l = d.layers[0];
+  const kids = S.garment().slice(0, 2).map((it, i) => sim.add(it, i, l));
+  const g = { typename: 'GroupItem', name: 'All', uuid: 'grp', layer: l, parent: l, pageItems: kids, geometricBounds: [0, 0, 1, 1] };
+  d.selection = [g];
+  const r = sim.call('read');
+  assert.ok(r.ok, r.error);
+  assert.strictEqual(r.whole.elements.length, 2);
+  assert.strictEqual(r.whole.group, true);
+  assert.deepStrictEqual(r.items.map((i) => i.group), [false, false]);
 });
