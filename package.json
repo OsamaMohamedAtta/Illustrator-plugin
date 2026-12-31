@@ -1,0 +1,10 @@
+{
+  "name": "fabricnest",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Automatic nesting panel for Adobe Illustrator",
+  "scripts": {
+    "build": "node tools/build.js",
+    "test": "node tools/build.js --check && node --test tests/*.test.js"
+  }
+}

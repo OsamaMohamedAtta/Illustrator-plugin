@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FabricNest</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+  <div id="settings">
+    <section>
+      <h2>Pieces</h2>
+      <div class="row" id="hostLoad"><button id="load" class="wide">Load selection</button></div>
+      <div class="row" id="demoLoad" hidden>
+        <button data-sample="garment" class="wide">Garment sample</button>
+        <button data-sample="parts" class="wide">Parts sample</button>
+      </div>
+      <p class="hint" id="loadHint">Select your pieces in Illustrator, then load them here.</p>
+      <div id="pieceBox" hidden>
+        <div class="row between">
+          <span id="pieceCount"></span>
+          <label class="inline">Quantity for all <input id="qtyAll" type="number" min="0" max="999" value="1" class="qty"></label>
+        </div>
+        <div id="pieceList"></div>
+      </div>
+      <label class="check"><input type="checkbox" id="combine"> <span>Join overlapping objects into one piece</span></label>
+      <label class="check"><input type="checkbox" id="includeStroke"> <span>Include stroke width in the outline</span></label>
+    </section>
+
+    <section>
+      <h2>Fabric</h2>
+      <div class="seg" role="group" aria-label="Fabric type">
+        <button data-set="roll" data-value="true">Roll</button><button data-set="roll" data-value="false">Fixed sheet</button>
+      </div>
+      <div class="grid">
+        <label for="width">Width</label><span class="field"><input id="width" class="len" inputmode="decimal"><i class="unit"></i></span>
+        <label for="height" class="sheetOnly">Height</label><span class="field sheetOnly"><input id="height" class="len" inputmode="decimal"><i class="unit"></i></span>
+        <label for="preset">Preset</label><select id="preset"></select>
+        <label for="spacing">Spacing between pieces</label><span class="field"><input id="spacing" class="len" inputmode="decimal"><i class="unit"></i></span>
+        <label for="margin">Edge margin</label><span class="field"><input id="margin" class="len" inputmode="decimal"><i class="unit"></i></span>
+        <label for="units">Units</label><select id="units"><option value="mm">mm</option><option value="cm">cm</option><option value="in">inches</option></select>
+      </div>
+      <button id="fromArtboard" class="link">Use active artboard size</button>
+    </section>
+
+    <section>
+      <h2>Layout</h2>
+      <div class="seg" role="group" aria-label="Method">
+        <button data-set="mode" data-value="outline" title="Fit real outlines into each other. Saves the most fabric.">Outline</button><button data-set="mode" data-value="rectangle" title="Treat every piece as its bounding box.">Rectangle</button><button data-set="mode" data-value="rows" title="Tidy rows or columns, tallest first.">Rows</button>
+      </div>
+      <p class="hint" id="modeHint"></p>
+      <div class="grid">
+        <span>Direction</span>
+        <div class="seg small" role="group" aria-label="Direction">
+          <button data-set="direction" data-value="vertical">Vertical</button><button data-set="direction" data-value="horizontal">Horizontal</button>
+        </div>
+        <span>Start corner</span>
+        <div class="corners" role="group" aria-label="Start corner">
+          <button data-set="corner" data-value="tl" aria-label="Top left" title="Top left"></button><button data-set="corner" data-value="tr" aria-label="Top right" title="Top right"></button><button data-set="corner" data-value="bl" aria-label="Bottom left" title="Bottom left"></button><button data-set="corner" data-value="br" aria-label="Bottom right" title="Bottom right"></button>
+        </div>
+        <label for="rotation">Rotation</label>
+        <select id="rotation">
+          <option value="1">None</option><option value="2">180° (2)</option><option value="4">90° (4)</option>
+          <option value="8">45° (8)</option><option value="12">30° (12)</option><option value="24">15° (24)</option>
+        </select>
+      </div>
+      <label class="check"><input type="checkbox" id="useHoles"> <span>Place small pieces inside holes</span></label>
+      <label class="check"><input type="checkbox" id="trim"> <span>Trim artboard to the used length</span></label>
+    </section>
+  </div>
+
+  <div id="result">
+    <section>
+      <div class="grid">
+        <label for="time">Optimize for</label>
+        <select id="time"><option value="5">5 seconds</option><option value="20">20 seconds</option><option value="60">1 minute</option><option value="300">5 minutes</option><option value="0">Until I stop it</option></select>
+      </div>
+      <div class="row"><button id="start" class="primary wide">Arrange pieces</button></div>
+      <div id="bar" hidden><i></i></div>
+      <p id="message" role="status"></p>
+      <div id="preview"></div>
+      <div id="pager" class="row between" hidden><button id="prev" aria-label="Previous sheet">‹</button><span id="page"></span><button id="next" aria-label="Next sheet">›</button></div>
+      <dl id="stats" hidden>
+        <div><dt>Fabric used</dt><dd id="sEff"></dd></div>
+        <div><dt>Length</dt><dd id="sLen"></dd></div>
+        <div><dt>Placed</dt><dd id="sCount"></dd></div>
+        <div><dt>Smallest gap</dt><dd id="sGap"></dd></div>
+      </dl>
+    </section>
+    <section id="outputBox">
+      <div class="grid">
+        <label for="output">Output</label>
+        <select id="output"><option value="artboard">New artboard</option><option value="document">New document</option><option value="inplace">Active artboard</option></select>
+      </div>
+      <p class="hint" id="outputHint"></p>
+      <label class="check"><input type="checkbox" id="labels"> <span>Add piece numbers on a non-printing layer</span></label>
+      <div class="row"><button id="place" class="primary wide" disabled>Place in Illustrator</button></div>
+    </section>
+  </div>
+</div>
+<script src="lib/clipper.js"></script>
+<script src="lib/earcut.js"></script>
+<script src="js/geometry.js"></script>
+<script src="js/verify.js"></script>
+<script src="js/samples.js"></script>
+<script src="js/worker-bundle.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

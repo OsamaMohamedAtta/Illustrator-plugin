@@ -1,0 +1,100 @@
+const test = require('node:test'), assert = require('node:assert');
+const { G, E, V, poly, rect, nest } = require('./helpers.js');
+const S = require('../extension/js/samples.js');
+
+const good = (r) => assert.ok(r.check.ok, r.check.problems.slice(0, 3).join(' | '));
+
+test('rectangles tile a sheet perfectly with exact dimensions', () => {
+  const r = nest([rect(0, 0, 100, 50)], { qty: 20, sheet: { width: 200, height: 500 } }, 300);
+  good(r);
+  assert.strictEqual(r.result.sheets.length, 1);
+  assert.ok(Math.abs(r.result.stats.usedLength - 500) < 0.01, String(r.result.stats.usedLength));
+  assert.ok(r.result.stats.utilization > 0.9999);
+});
+
+test('spacing and margin are respected exactly, not approximately', () => {
+  const r = nest([rect(0, 0, 97.3, 41.7)], { qty: 4, spacing: 3.2, margin: 7.5, rotations: [0], sheet: { width: 2 * 97.3 + 3.2 + 15, roll: true } }, 200);
+  good(r);
+  assert.ok(Math.abs(r.check.minGap - 3.2) < 0.005, 'gap ' + r.check.minGap);
+  assert.ok(Math.abs(r.check.minMargin - 7.5) < 0.005);
+  assert.ok(Math.abs(r.result.stats.usedLength - (2 * 41.7 + 3.2 + 15)) < 0.01);
+});
+
+test('every direction and start corner gives a valid layout at the right edge', () => {
+  for (const direction of ['vertical', 'horizontal']) for (const corner of ['tl', 'tr', 'bl', 'br']) for (const mode of ['outline', 'rectangle', 'rows']) {
+    const r = nest(S.parts().slice(0, 17), { direction, corner, mode, spacing: 2, margin: 5, sheet: { width: 300, height: 300 } }, 60);
+    const name = [direction, corner, mode].join(' ');
+    assert.ok(r.check.ok, name + ': ' + r.check.problems[0]);
+    assert.strictEqual(r.result.placements.length, 17, name);
+    const bbs = r.result.placements.map((p) => G.shapesBBox(V.place(r.pieces[p.piece].shapes, p)));
+    const l = Math.min(...bbs.map((b) => b[0])), t = Math.min(...bbs.map((b) => b[1]));
+    const rt = 300 - Math.max(...bbs.map((b) => b[2])), bt = 300 - Math.max(...bbs.map((b) => b[3]));
+    assert.ok(Math.abs((corner[1] === 'l' ? l : rt) - 5) < 0.1 && Math.abs((corner[0] === 't' ? t : bt) - 5) < 0.1, name + ' does not start at its corner');
+  }
+});
+
+test('interlocks concave outlines', () => {
+  const L = poly([[0, 0], [20, 0], [20, 40], [60, 40], [60, 60], [0, 60]]);
+  const r = nest([L], { qty: 2, sheet: { width: 85, roll: true } }, 300);
+  good(r);
+  assert.ok(r.result.stats.usedLength < 80.5, String(r.result.stats.usedLength));
+});
+
+test('uses holes only when allowed', () => {
+  const ring = { paths: [rect(0, 0, 100, 100).paths[0], rect(20, 20, 60, 60).paths[0]] };
+  const items = [ring, rect(200, 0, 50, 50)], o = { spacing: 2, sheet: { width: 100, roll: true } };
+  const inside = nest(items, o, 200);
+  good(inside);
+  assert.ok(inside.result.stats.usedLength < 100.1);
+  const outside = nest(items, { ...o, build: { useHoles: false } }, 200);
+  good(outside);
+  assert.ok(outside.result.stats.usedLength > 151);
+});
+
+test('overflows to more sheets and reports pieces that can never fit', () => {
+  const r = nest([rect(0, 0, 90, 90), rect(200, 0, 700, 20)], { qty: [5, 1], sheet: { width: 200, height: 200 } }, 200);
+  good(r);
+  assert.strictEqual(r.result.sheets.length, 2);
+  assert.deepStrictEqual(r.result.unplaced.map((u) => u.piece), [1]);
+  assert.strictEqual(r.result.placements.length, 5);
+});
+
+test('per-piece rotation lock and rotation sets are honoured', () => {
+  const { pieces } = G.buildPieces(S.garment(), {});
+  pieces.forEach((p, i) => { p.qty = 1; p.rotations = i % 2 ? [0] : null; });
+  const ctx = E.prepare({ sheet: { width: 1100, roll: true }, margin: 5, spacing: 5, rotations: [0, 180], mode: 'outline', direction: 'vertical', corner: 'tl', pieces });
+  const s = E.createSearch(ctx, 1); s.run(600);
+  const d = E.decode(ctx, s.best);
+  assert.ok(d.placements.every((p) => (p.piece % 2 ? p.deg === 0 : p.deg === 0 || p.deg === 180)));
+});
+
+test('artwork, notches and overlapping layers are joined; touching pieces are not', () => {
+  const notch = { paths: [{ c: false, sw: 0, p: [50, 0, 50, 0, 50, 0, 50, 5, 50, 5, 50, 5] }] };
+  const items = [rect(0, 0, 100, 100), rect(5, 5, 90, 90), notch, rect(100, 0, 50, 50)];
+  assert.deepStrictEqual(G.buildPieces(items, {}).pieces.map((p) => p.items), [[0, 1, 2], [3]]);
+  // Without joining, a lone notch line has no area: it is reported, not nested.
+  const split = G.buildPieces(items, { combine: false });
+  assert.strictEqual(split.pieces.length, 3);
+  assert.deepStrictEqual(split.skipped, [2]);
+});
+
+test('convex partition covers exactly the original area', () => {
+  G.buildPieces(S.garment().concat(S.parts()), {}).pieces.forEach((p) => {
+    const parts = p.shapes.flatMap(E.convexParts);
+    const a = parts.reduce((n, q) => n + Math.abs(G.ringArea(q)), 0);
+    assert.ok(Math.abs(a - p.area) < 1e-3 * p.area);
+    parts.forEach((q) => q.forEach((_, i) => {
+      const [a1, b, c] = [q[i], q[(i + 1) % q.length], q[(i + 2) % q.length]];
+      assert.ok((b[0] - a1[0]) * (c[1] - a1[1]) - (b[1] - a1[1]) * (c[0] - a1[0]) >= -1e-6);
+    }));
+  });
+});
+
+test('the checker itself detects bad layouts', () => {
+  const { pieces } = G.buildPieces([rect(0, 0, 10, 10), rect(50, 0, 4, 4)], {});
+  const lay = (tx, ty) => ({ sheets: [{ width: 100, height: 100 }], placements: [{ piece: 0, sheet: 0, deg: 0, tx: 0, ty: 0 }, { piece: 1, sheet: 0, deg: 0, tx, ty }] });
+  assert.ok(!V.verify(pieces, lay(-47, 3), 0, 0).ok, 'contained piece');
+  assert.ok(!V.verify(pieces, lay(-39, 0), 2, 0).ok, 'too close');
+  assert.ok(V.verify(pieces, lay(-38, 0), 2, 0).ok);
+  assert.ok(!V.verify(pieces, lay(60, 0), 0, 0).ok, 'outside');
+});
