@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var G = window.NestGeometry, V = window.NestVerify;
-  var VERSION = '0.1.2';
+  var VERSION = '0.1.3';
   var cep = window.__adobe_cep__ || null;
   var UNIT = { mm: 1, cm: 10, 'in': 25.4 };
   var PRESETS = {
@@ -12,7 +12,7 @@
   var MODE_HINT = {
     outline: 'Fits the real outlines into each other. Saves the most fabric.',
     rectangle: 'Uses each piece’s bounding box. Good for straight cuts.',
-    rows: 'Tidy rows (or columns when horizontal), largest first.'
+    rows: 'Straight rows (or columns when horizontal), tallest first. Neat and easy to cut, but uses more fabric than Outline.'
   };
   // All lengths in mm.
   var S = {
@@ -219,9 +219,10 @@
     running = true;
     say('Optimizing…');
     var run = { job: job, trim: S.trim || S.roll, items: pieces.map(function (p) { return p.items; }), raw: raw };
-    var bestCost = Infinity, tries = [], t0 = Date.now(), id = ++runId;
+    var bestCost = Infinity, tries = [], left = 0, t0 = Date.now(), id = ++runId;
     var pool = getWorkers();
-    var count = S.mode === 'rows' ? 1 : pool.length;
+    left = pool.length;
+    run.tries = function () { return tries.reduce(function (a, b) { return a + (b || 0); }, 0); };
 
     pool.forEach(function (w, i) {
       w.onmessage = function (e) {
@@ -236,14 +237,14 @@
           showResult();
           remember('arranging');
         }
-        say('Optimizing… ' + tries.reduce(function (a, b) { return a + (b || 0); }, 0) + ' layouts tried');
-        if (d.done) finish();
+        say('Optimizing… ' + run.tries().toLocaleString('en') + ' layouts tried');
+        if (d.done && --left === 0) finish();
       };
       w.onerror = function (e) {
         workers = [];                             // start fresh ones next time
         if (running) { finish(); say('The engine stopped: ' + e.message, true); }
       };
-      if (i < count) w.postMessage({ type: 'start', run: id, job: job, seed: i, trim: run.trim });
+      w.postMessage({ type: 'start', run: id, job: job, seed: i, trim: run.trim });
     });
     $('start').textContent = 'Stop and keep the best';
     $('bar').hidden = false;
@@ -284,7 +285,7 @@
     showResult();
     if (!check.ok) say('This layout failed the spacing check and cannot be placed:\n' + check.problems.slice(0, 3).join('\n'), true);
     else if (un) say(un + ' piece(s) are larger than the fabric and were left out.', true);
-    else say(cep ? 'Done. Now click “Place in Illustrator” below.' : 'Done. Spacing and margins checked.');
+    else say('Done. Best of ' + result.run.tries().toLocaleString('en') + ' layouts.' + (cep ? ' Now click “Place in Illustrator” below.' : ' Spacing and margins checked.'));
     remember('idle');
     if (cep && check.ok) $('place').scrollIntoView({ block: 'nearest' });
   }

@@ -27,7 +27,7 @@ To update, close Illustrator and run the installer again. The version is shown a
 
 1. Select all pieces and click **Load selection**. Artwork, seam allowance and notches that lie on a piece stay with it, even on different layers. Pieces that overlap each other stay separate. If the list is not right, change **Detect pieces**. Set quantities, and tick **Never rotate** where needed.
 2. Set the fabric: a **Roll** (fixed width, any length) or a **Fixed sheet** (more sheets are added when needed), spacing and edge margin.
-3. Choose the layout and click **Arrange pieces**. The best layout so far is shown live; more time usually saves more fabric.
+3. Choose the layout and click **Arrange pieces**. The best layout so far is shown live; more time usually saves more fabric. **Rows** has far fewer possibilities, so it stops early once nothing better turns up.
 4. Click **Place in Illustrator**.
 
 | Option | Effect |

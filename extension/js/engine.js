@@ -505,29 +505,89 @@
 
   // ------------------------------------------------------------ rows / columns
 
-  function layoutRows(ctx) {
-    var gap = ctx.job.spacing || 0;
-    var list = ctx.parts.map(function (part) {
-      var v = part.type.variants.slice().sort(function (a, b) { return a.h - b.h || a.w - b.w; })[0];
-      return { part: part, v: v };
+  /*
+   * Build tidy rows. Parts are taken in order and go to the first row with enough width;
+   * a row is as tall as its tallest part. Rows are then stacked tallest first.
+   * pick[partId] is the index of the rotation to use.
+   */
+  function layoutRows(ctx, order, pick) {
+    var gap = ctx.job.spacing || 0, rows = [], ends = [], placed = [];
+    order.forEach(function (part) {
+      var v = part.type.variants[pick[part.id]], row = null;
+      for (var i = 0; i < rows.length && !row; i++) if (rows[i].w + v.w <= ctx.W + EPS) row = rows[i];
+      if (!row) { row = { w: 0, h: 0, list: [] }; rows.push(row); }
+      row.list.push({ part: part, v: v });
+      row.w += v.w + gap;
+      row.h = Math.max(row.h, v.h);
     });
-    list.sort(function (a, b) { return b.v.h - a.v.h || b.v.w - a.v.w || a.part.type.id - b.part.type.id || a.part.id - b.part.id; });
-    var rows = [], ends = [];
-    return list.map(function (it) {
-      var row = null;
-      for (var i = 0; i < rows.length && !row; i++) if (rows[i].x + it.v.w <= ctx.W + EPS) row = rows[i];
-      if (!row) {
-        var s = 0;
-        while (s < ends.length && ends[s] + it.v.h > ctx.L + EPS) s++;
-        if (s === ends.length) ends.push(0);
-        row = { sheet: s, y: ends[s], x: 0 };
-        ends[s] += it.v.h + gap;
-        rows.push(row);
+    rows.sort(function (a, b) { return b.h - a.h || b.w - a.w; });
+    rows.forEach(function (row) {
+      var s = 0, x = 0;
+      while (s < ends.length && ends[s] + row.h > ctx.L + EPS) s++;
+      if (s === ends.length) ends.push(0);
+      row.list.sort(function (a, b) { return b.v.h - a.v.h || b.v.w - a.v.w || a.part.type.id - b.part.type.id || a.part.id - b.part.id; });
+      row.list.forEach(function (it) {
+        placed.push({ part: it.part, v: it.v, sheet: s, x: x, y: ends[s] });
+        x += it.v.w + gap;
+      });
+      ends[s] += row.h + gap;
+    });
+    return placed;
+  }
+
+  /* Looks for the split into rows (and the rotations) that needs the least length. */
+  function createRowSearch(ctx, seed) {
+    var QUIET_MS = 2000, QUIET_TRIES = 20000;     // give up after this long without progress
+    var rand = rng((seed + 1) * 7919), S = { best: null, bestCost: Infinity, tries: 0, done: false };
+    var n = ctx.parts.length, order, pick, cost, temp = 0, lastGain = 0, quiet = 0;
+
+    function keep(placed, c) {
+      if (c >= S.bestCost - 1e-6) return false;
+      S.best = placed; S.bestCost = c; lastGain = Date.now(); quiet = 0;
+      return true;
+    }
+    S.run = function (ms) {
+      var end = Date.now() + ms, improved = false;
+      if (!order) {
+        // Tallest first, every part lying flat: already a good start.
+        pick = ctx.parts.map(function (p) {
+          var b = 0;
+          p.type.variants.forEach(function (v, k) { if (v.h < p.type.variants[b].h - EPS) b = k; });
+          return b;
+        });
+        order = ctx.parts.slice().sort(function (a, b) {
+          var va = a.type.variants[pick[a.id]], vb = b.type.variants[pick[b.id]];
+          return vb.h - va.h || vb.w - va.w || a.type.id - b.type.id || a.id - b.id;
+        });
+        var first = layoutRows(ctx, order, pick);
+        cost = costOf(ctx, first);
+        S.tries = 1;
+        improved = keep(first, cost);
+        if (n < 2) { S.done = true; return true; }
       }
-      var p = { part: it.part, v: it.v, sheet: row.sheet, x: row.x, y: row.y };
-      row.x += it.v.w + gap;
-      return p;
-    });
+      while (Date.now() < end) {
+        if (quiet > QUIET_TRIES && Date.now() - lastGain > QUIET_MS) { S.done = true; break; }
+        if (quiet % 3000 === 0) temp = 0.03 * cost;           // shake things up now and then
+        var i = Math.floor(rand() * n), j = Math.floor(rand() * n), o2 = order, p2 = pick, q = rand();
+        var many = order[i].type.variants.length;
+        if (q < 0.25 && many > 1) {
+          p2 = pick.slice();
+          p2[order[i].id] = Math.floor(rand() * many);
+        } else {
+          o2 = order.slice();
+          if (q < 0.6) { o2[i] = order[j]; o2[j] = order[i]; } else o2.splice(j, 0, o2.splice(i, 1)[0]);
+        }
+        var cand = layoutRows(ctx, o2, p2), c = costOf(ctx, cand);
+        S.tries++; quiet++;
+        if (c <= cost || rand() < Math.exp((cost - c) / (temp + 1e-9))) {
+          order = o2; pick = p2; cost = c;
+          if (keep(cand, c)) improved = true;
+        }
+        temp *= 0.997;
+      }
+      return improved;
+    };
+    return S;
   }
 
   // ------------------------------------------------------------------ search
@@ -536,6 +596,7 @@
    * Search object. Call run(ms) repeatedly; it returns true when `best` improved.
    */
   function createSearch(ctx, seed) {
+    if (ctx.job.mode === 'rows' && ctx.parts.length) return createRowSearch(ctx, seed);
     var rand = rng((seed + 1) * 7919), S = { best: null, bestCost: Infinity, tries: 0, done: false };
     var cur = null, curCost = Infinity, order, genes, alpha, slack = 0, started = 0, temp = 0.001;
 
@@ -583,10 +644,6 @@
     S.run = function (ms) {
       var end = Date.now() + ms, improved = false;
       if (!ctx.parts.length) { S.best = []; S.bestCost = 0; S.done = true; return true; }
-      if (ctx.job.mode === 'rows') {
-        S.best = layoutRows(ctx); S.bestCost = costOf(ctx, S.best); S.done = true; S.tries = 1;
-        return true;
-      }
       if (!cur) improved = restart();
       if (ctx.parts.length === 1) { S.done = true; return improved; }
       while (Date.now() < end) {

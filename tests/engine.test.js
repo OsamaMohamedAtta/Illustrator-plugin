@@ -130,3 +130,45 @@ test('one selected group: a piece, or a container of pieces', () => {
   assert.strictEqual(G.isContainer(strip), false);
   assert.strictEqual(G.isContainer(strip.concat(rect(200, 0, 50, 50))), true);
 });
+
+const boxes = (r) => r.result.placements.map((p) => ({ sheet: p.sheet, b: G.shapesBBox(V.place(r.pieces[p.piece].shapes, p)) }));
+/* Rows are tidy when every piece starts exactly on its row's line and rows never intersect. */
+function rowLines(r) {
+  const rows = new Map();
+  boxes(r).forEach(({ sheet, b }) => {
+    const k = sheet + ':' + b[1].toFixed(2), o = rows.get(k) || { sheet, top: b[1], bottom: b[3] };
+    o.bottom = Math.max(o.bottom, b[3]); rows.set(k, o);
+  });
+  const list = [...rows.values()].sort((a, b) => a.sheet - b.sheet || a.top - b.top);
+  list.forEach((o, i) => { if (i && list[i - 1].sheet === o.sheet) assert.ok(o.top >= list[i - 1].bottom + r.job.spacing - 0.01, 'rows intersect'); });
+  return list;
+}
+
+test('rows: finds a better split than simply filling tallest first', () => {
+  // Tallest first gives rows 60+60 | 50+30 | 30+20...; the best split pairs them to full width.
+  const items = [rect(0, 0, 60, 50), rect(0, 100, 50, 48), rect(0, 200, 50, 20), rect(0, 300, 40, 49), rect(0, 400, 100, 10)];
+  const r = nest(items, { mode: 'rows', rotations: [0], sheet: { width: 100, roll: true } }, 500);
+  good(r);
+  rowLines(r);
+  assert.ok(Math.abs(r.result.stats.usedLength - 108) < 0.01, String(r.result.stats.usedLength));
+});
+
+test('rows: the reported seven shapes, with and without quarter turns, on sheets too', () => {
+  const sizes = [[58.1, 53.3], [170.2, 161.8], [56.8, 46.4], [103.6, 46.4], [158.2, 184.3], [314.5, 77.4], [90.5, 90.5]];
+  const items = sizes.map(([w, h], i) => rect(i * 400, 0, w, h));
+  const o = { mode: 'rows', spacing: 10, margin: 10, trim: true, sheet: { width: 580, height: 987.74 } };
+  const half = nest(items, { ...o, rotations: [0, 180] }, 400), turned = nest(items, o, 400);
+  for (const r of [half, turned]) { good(r); rowLines(r); assert.strictEqual(r.result.placements.length, 7); }
+  assert.ok(half.result.stats.usedLength <= 291.71 && turned.result.stats.usedLength <= half.result.stats.usedLength + 0.01);
+  const many = nest(items, { ...o, qty: 9 }, 500);
+  good(many);
+  assert.strictEqual(many.result.placements.length, 63);
+  assert.ok(many.result.sheets.length > 1);
+  rowLines(many);
+});
+
+test('rows: keeps searching, then stops by itself', () => {
+  const t = Date.now(), r = nest([rect(0, 0, 60, 50), rect(0, 100, 50, 48)], { mode: 'rows' }, 8000);
+  good(r);
+  assert.ok(Date.now() - t > 1500 && Date.now() - t < 6000);
+});
